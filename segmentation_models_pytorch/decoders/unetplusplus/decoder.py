@@ -147,16 +147,16 @@ class UnetPlusPlusDecoder(nn.Module):
 
         # start building dense connections
         dense_x = {}
-        for layer_idx in range(len(self.in_channels) - 1):
-            for depth_idx in range(self.depth - layer_idx):
-                if layer_idx == 0:
+        for layer_idx in range(len(self.in_channels) - 1):  # 分四列来计算
+            for depth_idx in range(self.depth - layer_idx):  # 分不同深度计算，深度数量随着嵌套层数加深减少
+                if layer_idx == 0:  # 只要是第一列就执行以下的融合方式，当前深度上采样和“浅”一层深度信息做融合（cat）
                     output = self.blocks[f"x_{depth_idx}_{depth_idx}"](
                         features[depth_idx], features[depth_idx + 1]
                     )
-                    dense_x[f"x_{depth_idx}_{depth_idx}"] = output
+                    dense_x[f"x_{depth_idx}_{depth_idx}"] = output  # 是因为最后就是要得到这个位置的特征，所以刚开始就创建这个键值对
                 else:
-                    dense_l_i = depth_idx + layer_idx
-                    cat_features = [
+                    dense_l_i = depth_idx + layer_idx  # 列索引
+                    cat_features = [  
                         dense_x[f"x_{idx}_{dense_l_i}"]
                         for idx in range(depth_idx + 1, dense_l_i + 1)
                     ]
