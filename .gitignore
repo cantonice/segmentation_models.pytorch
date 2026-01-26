@@ -110,3 +110,9 @@ venv.bak/
 
 # ruff
 .ruff_cache/
+
+# Logs
+logs/
+
+# Weight
+weight/
