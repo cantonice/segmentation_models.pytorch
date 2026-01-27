@@ -35,7 +35,14 @@ class PoreDataset(Dataset):
             mask = augmented['mask']
 
         # 转换为tensor
-        image = torch.from_numpy(image / 255.0).float().permute(2,0,1)      
+        image = torch.from_numpy(image / 255.0).float()
+        if len(image.shape) == 3:
+            # print("input images is 8-bit/color RGB....")
+            image = image.permute(2,0,1)      
+        elif len(image.shape) == 2:
+            # 灰度图像，扩展为3通道
+            # print("input image is single-channel grayscale, expanding to 3 channels....")
+            image = image.unsqueeze(0).repeat(3, 1, 1)
         mask = torch.from_numpy(mask).long() 
         mask = mask.clamp(0, 1)          
 
