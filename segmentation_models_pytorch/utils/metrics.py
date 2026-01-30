@@ -3,6 +3,15 @@ from . import functional as F
 from ..base.modules import Activation
 
 
+def get_metric(metric_names):
+    metric_list = []
+    for metric_name in metric_names:
+        if metric_name == "iou_score":
+            metric_list.append(IoU(threshold=0.5))
+        elif metric_name == "f1_score":
+            metric_list.append(Fscore(beta=1, threshold=0.5))
+    return metric_list
+
 class IoU(base.Metric):
     __name__ = "iou_score"
 
