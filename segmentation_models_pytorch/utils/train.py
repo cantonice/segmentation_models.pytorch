@@ -72,7 +72,7 @@ class Epoch:
 
 
 class TrainEpoch(Epoch):
-    def __init__(self, model, loss, metrics, optimizer, device="cpu", verbose=True):
+    def __init__(self, model, loss, metrics, optimizer, device="cpu", amp=False, scaler=None, verbose=True):
         super().__init__(
             model=model,
             loss=loss,
@@ -82,16 +82,28 @@ class TrainEpoch(Epoch):
             verbose=verbose,
         )
         self.optimizer = optimizer
+        self.amp = amp
+        self.scaler = scaler
+
 
     def on_epoch_start(self):
+        if self.amp:
+            print("AMP Enabled.")
         self.model.train()
 
     def batch_update(self, x, y):
         self.optimizer.zero_grad()
-        prediction = self.model.forward(x)
-        loss = self.loss(prediction, y)
-        loss.backward()
-        self.optimizer.step()
+        with torch.autocast(device_type=self.device, enabled=(self.scaler is not None)):
+            prediction = self.model.forward(x)
+            loss = self.loss(prediction, y)
+        if self.scaler is not None:
+            self.scaler.scale(loss).backward()
+            self.scaler.step(self.optimizer)
+            self.scaler.update()
+        else:
+            loss.backward()
+            self.optimizer.step()
+            
         return loss, prediction
 
 
