@@ -2,23 +2,26 @@ from typing import Optional
 from functools import partial
 
 import torch
+import re
 from torch.nn.modules.loss import _Loss
+from .base import BaseLoss
 from ._functional import focal_loss_with_logits
 from .constants import BINARY_MODE, MULTICLASS_MODE, MULTILABEL_MODE
 
 __all__ = ["FocalLoss"]
 
 
-class FocalLoss(_Loss):
+class FocalLoss(BaseLoss):
     def __init__(
         self,
-        mode: str,
+        mode: str = "binary",
         alpha: Optional[float] = None,
         gamma: Optional[float] = 2.0,
         ignore_index: Optional[int] = None,
         reduction: Optional[str] = "mean",
         normalized: bool = False,
         reduced_threshold: Optional[float] = None,
+        name=None
     ):
         """Compute Focal loss
 
@@ -42,7 +45,7 @@ class FocalLoss(_Loss):
         """
         assert mode in {BINARY_MODE, MULTILABEL_MODE, MULTICLASS_MODE}
         super().__init__()
-
+        # self._name = name
         self.mode = mode
         self.ignore_index = ignore_index
         self.reduction = reduction
@@ -54,6 +57,15 @@ class FocalLoss(_Loss):
             reduction=reduction,
             normalized=normalized,
         )
+    
+    # @property
+    # def __name__(self):
+    #     if self._name is None:
+    #         name = self.__class__.__name__
+    #         s1 = re.sub("(.)([A-Z][a-z]+)", r"\1_\2", name)
+    #         return re.sub("([a-z0-9])([A-Z])", r"\1_\2", s1).lower()
+    #     else:
+    #         return self._name
 
     def forward(self, y_pred: torch.Tensor, y_true: torch.Tensor) -> torch.Tensor:
         if self.mode in {BINARY_MODE, MULTILABEL_MODE}:
