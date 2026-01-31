@@ -12,7 +12,11 @@ from torch.utils.tensorboard import SummaryWriter
 from torch.utils.data import DataLoader
 import subprocess
 import sys
-
+from segmentation_models_pytorch.utils import hooks
+import numpy as np
+from segmentation_models_pytorch.utils.metrics import IoU, Fscore
+import segmentation_models_pytorch.utils as utils
+import segmentation_models_pytorch.losses as losses
 # Try importing albumentations for data augmentation
 try:
     import albumentations as A
@@ -70,7 +74,7 @@ def get_args():
     # ---------------------------
     # 4. Optimizer Parameters (New)
     # ---------------------------
-    parser.add_argument("--optim", type=str, default="sgd", choices=['sgd', 'adam', 'adamw'],
+    parser.add_argument("--optim", type=str, default="adamw", choices=['sgd', 'adam', 'adamw'],
                         help="Optimizer to use: 'sgd', 'adam', 'adamw'. Default: sgd")
     parser.add_argument("--lr", type=float, default=1e-3, help="Initial learning rate.")
     # SGD specific
@@ -169,32 +173,9 @@ def get_dataloader(dataset_path, batch_size, num_workers, augment=False):
         logger.error(f"Error initializing dataloader: {e}")
         raise
 
-# Global list to store activation maps
-activation = {}
-def get_activation(name):
-    def hook(model, input, output):
-        activation[name] = output.detach()
-    return hook
-
-def encoder_register_hooks(model, hook_loaction_list:list):
-    for encoder_attr in hook_loaction_list:
-        if hasattr(model.encoder, encoder_attr):
-            layer = getattr(model.encoder, encoder_attr)
-            layer.register_forward_hook(get_activation("encoder_"+encoder_attr))
-        else:
-            logging.warning(f"Encoder layer '{encoder_attr}' not found, skipping hook.")
-
-def decoder_register_hooks(model, hook_loaction_list:list):
-    for decoder_attr in hook_loaction_list:
-        if hasattr(model.decoder.blocks, decoder_attr):
-            layer = getattr(model.decoder.blocks, decoder_attr)
-            layer.register_forward_hook(get_activation("decoder_blocks_"+decoder_attr))
-        else:
-            logging.warning(f"Decoder layer '{decoder_attr}' not found, skipping hook.")
-
 def log_feature_maps(writer, epoch):
     """Logs captured feature maps to TensorBoard."""
-    for name, act in activation.items():
+    for name, act in hooks.activation.items():
         feature_maps = act[0] # Take first image in batch
         num_channels = feature_maps.size(0)
         display_channels = min(num_channels, 16)
@@ -216,7 +197,14 @@ def train_one_epoch(model, dataloader, criterion, optimizer, device, epoch, tota
     total_correct = 0
     total_pixels = 0
 
-    pbar = tqdm(dataloader, desc=f"Epoch {epoch}/{total_epochs}", leave=True, ncols=100)
+    # 初始化IoU和Fscore
+    iou_metric = IoU(threshold=0.5)
+    dice_metric = Fscore(beta=1, threshold=0.5)
+
+    total_iou = 0.0
+    total_dice = 0.0
+
+    pbar = tqdm(dataloader, desc=f"Epoch {epoch}/{total_epochs}", leave=True, ncols=120)
     for i, (images, masks) in enumerate(pbar):
         images, masks = images.to(device), masks.to(device)
 
@@ -237,6 +225,12 @@ def train_one_epoch(model, dataloader, criterion, optimizer, device, epoch, tota
         preds = torch.argmax(outputs, dim=1)
         correct = (preds == masks).sum().item()
         
+        # 计算IoU和Dice
+        batch_iou = iou_metric(preds, masks)
+        batch_dice = dice_metric(preds, masks)
+        total_iou += batch_iou.item()
+        total_dice += batch_dice.item()
+
         total_correct += correct
         total_pixels += masks.numel()
         total_loss += loss.item()
@@ -250,17 +244,23 @@ def train_one_epoch(model, dataloader, criterion, optimizer, device, epoch, tota
 
         running_loss = total_loss / (i + 1)
         running_acc = total_correct / total_pixels if total_pixels > 0 else 0.0
+        running_iou = total_iou / (i + 1)
+        running_dice = total_dice / (i + 1)
         
         pbar.set_postfix({
             "Loss": f"{running_loss:.4f}", 
             "Acc": f"{running_acc:.4f}",
+            "IoU": f"{running_iou:.4f}",
+            "Dice": f"{running_dice:.4f}",
             "Lr": f"{optimizer.param_groups[0]['lr']:.6f}"
         })
 
     epoch_loss = total_loss / len(dataloader)
     pixel_acc = total_correct / total_pixels if total_pixels > 0 else 0.0
+    epoch_iou = total_iou / len(dataloader)
+    epoch_dice = total_dice / len(dataloader)
 
-    return epoch_loss, pixel_acc
+    return epoch_loss, pixel_acc, epoch_iou, epoch_dice
 
 def create_optimizer(model, args):
     """Creates the optimizer based on arguments."""
@@ -349,8 +349,8 @@ def main():
             encoder_weights=args.encoder_weights,
             classes=args.classes,
         )
-        # encoder_register_hooks(model, args.encoder_hooks)
-        # decoder_register_hooks(model, args.decoder_hooks)
+        hooks.encoder_register_hooks(model, args.encoder_hooks)
+        hooks.decoder_register_hooks(model, args.decoder_hooks)
     except Exception as e:
         logger.error(f"Failed to initialize model: {e}")
         return
@@ -429,7 +429,7 @@ def main():
     for epoch in range(start_epoch, args.epochs):
         current_epoch = epoch + 1
         
-        epoch_loss, epoch_acc = train_one_epoch(
+        epoch_loss, epoch_acc, epoch_iou, epoch_dice = train_one_epoch(
             model=model, 
             dataloader=train_dataloader, 
             criterion=criterion, 
@@ -444,7 +444,9 @@ def main():
         # Tensorboard Logging
         writer.add_scalar('Metrics/Loss', epoch_loss, current_epoch)
         writer.add_scalar('Metrics/Accuracy', epoch_acc, current_epoch)
-        logger.info(f"Epoch: {current_epoch}/{args.epochs} | Loss: {epoch_loss:.4f} | Acc: {epoch_acc:.4f}")
+        writer.add_scalar('Metrics/IoU', epoch_iou, current_epoch)
+        writer.add_scalar('Metrics/Dice', epoch_dice, current_epoch)
+        logger.info(f"Epoch: {current_epoch}/{args.epochs} | Loss: {epoch_loss:.4f} | Acc: {epoch_acc:.4f} | IoU: {epoch_iou:.4f} | Dice: {epoch_dice:.4f}")
         
         # ---------------------------
         # 8. Checkpointing (Last & Best)
