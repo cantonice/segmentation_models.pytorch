@@ -126,6 +126,8 @@ class BaseDataset(Dataset):
             # print("input image is single-channel grayscale, expanding to 3 channels....")
             image = image.unsqueeze(0).repeat(3, 1, 1)
         mask = torch.from_numpy(mask).long() 
+        mask = mask.permute(2,0,1)   
+           
         return image, mask
 
     def __len__(self):

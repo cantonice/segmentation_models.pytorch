@@ -24,8 +24,12 @@ def get_args():
                         help="编码器主干网络的预训练权重")
     
     # 训练超参数
-    parser.add_argument("--save_path", type=str, default="./test",
-                        help="实验result保存目录路径,")
+    parser.add_argument("--save_path", type=str, default="checkpoints",
+                        help="实验weights保存目录路径,")
+    parser.add_argument("--log_dir", type=str, default="./logs",
+                        help="实验logs保存目录路径,")
+    parser.add_argument("--sub_dir", type=str, 
+                        help="logs子文件夹命名保存目录路径,")   
     parser.add_argument("--epochs", type=int, default="100",
                         help="模型训练轮数")
     parser.add_argument("--batch_size", type=int, default=8, 

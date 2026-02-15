@@ -7,15 +7,15 @@ from segmentation_models_pytorch.utils import hooks
 
 
 class LogSaver():
-    def __init__(self, run_dir:str, base_name:str="base", diy_name:str | None = None):
+    def __init__(self, run_dir:str, base_name:str="base", sub_dir:str | None = None):
         self.run_dir = run_dir
         self.base_name = base_name
-        self.diy_name = diy_name
+        self.sub_dir = sub_dir
 
     def get_log_dir(self):
         timestamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-        if self.diy_name:
-            run_name = f"{self.diy_name}_{timestamp}"
+        if self.sub_dir:
+            run_name = f"{self.sub_dir}_{timestamp}"
         else:
             run_name = f"{self.base_name}_{timestamp}"   
 

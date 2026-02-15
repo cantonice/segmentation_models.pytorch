@@ -4,6 +4,7 @@ import logging
 import subprocess
 import sys
 import json
+import numpy
 
 
 import segmentation_models_pytorch as smp
@@ -21,7 +22,7 @@ def main():
     # args = get_args()
 
     # 创建一个Logger 对象，用于记录日志
-    log_saver = utils.logger.LogSaver(run_dir="./logs", diy_name="test")
+    log_saver = utils.logger.LogSaver(run_dir=args.log_dir, sub_dir=args.sub_dir)
     log_dir = log_saver.get_log_dir()
     logger = log_saver.setup_logging(log_dir)
     
@@ -55,7 +56,6 @@ def main():
             encoder_name=args.encoder_name, 
             encoder_weights=args.encoder_weights, 
             in_channel=3, classes=args.num_classes,
-            activation="sigmoid",
         )
         utils.hooks.encoder_register_hooks(model, args.encoder_hooks)
         utils.hooks.decoder_register_hooks(model, args.decoder_hooks)
@@ -63,9 +63,26 @@ def main():
         logger.error(f"Failed to initialize model: {e}")
         return
     
-    criterion = loss.FocalLoss(mode="binary", alpha=0.75, gamma=4, ignore_index=None)  # 【待办】回头将这个写成一个通用调用的损失
+    criterion = loss.FocalLoss(mode="binary", alpha=0.25, gamma=2, ignore_index=None)  # 【待办】回头将这个写成一个通用调用的损失
     optimizer, optim_config = utils.optimizer.create_optimizer(model=model,args=args)
     scaler = torch.GradScaler("cuda") if args.amp else None
+
+    start_epoch = 0
+    best_iou = 0.0
+    # 选择是否从中断处继续训练
+    if args.resume:
+        torch.serialization.add_safe_globals([numpy.dtype])
+        ckpt=torch.load(args.resume, map_location="cpu")
+        model.load_state_dict(ckpt["model_state_dict"])
+        model = model.to(device="cuda")
+        optimizer.load_state_dict(ckpt["optimizer_state_dict"])
+        for state in optimizer.state.values():
+            for k, v in state.items():
+                if isinstance(v, torch.Tensor):
+                    state[k] = v.to("cuda")
+        start_epoch=ckpt["epoch_idx"]+1
+        best_iou = ckpt["best_iou"]
+        logger.info(f"Resuming from epoch {start_epoch}")
 
     metric=metrics.get_metric(args.metrics)
     writer = SummaryWriter(log_dir=log_dir)
@@ -93,44 +110,46 @@ def main():
         metrics=metric, 
         optimizer=optimizer, 
         device=args.device, 
-        verbose=True,
+        verbose=args.verbose,
         amp=args.amp,
         scaler=scaler,
         )
-    '''
-    if args.resume:
-        if os.path.isfile(args.resume):
-            logger.info(f"Resuming training from checkpoint: {args.resume}")
-            checkpoint = torch.load(args.resume, map_location=device)
-            
-            # Load model weights
-            model.load_state_dict(checkpoint['model_state_dict'])
-            
-            # Load optimizer state
-            # Note: This overwrites LR from args with the saved LR.
-            # If you want to force new LR, you might need to manually update param_groups here.
-            optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
-            
-            # Load scaler state
-            if scaler is not None and 'scaler' in checkpoint and checkpoint['scaler'] is not None:
-                scaler.load_state_dict(checkpoint['scaler'])
-            
-            start_epoch = checkpoint['epoch'] + 1
-            best_acc = checkpoint.get('best_acc', 0.0)
-            logger.info(f"Loaded checkpoint from epoch {checkpoint['epoch']}. Best Acc: {best_acc:.4f}")
-        else:
-            logger.warning(f"Resume file found at {args.resume}, starting from scratch.")
-    '''
-    for epoch in range(args.epochs):
 
+    for epoch_idx in range(start_epoch, args.epochs):
+        savedir = os.path.join(log_dir, args.save_path)
+        os.makedirs(savedir, exist_ok=True)
         logs = train_epoch.run(dataloader=train_dataloader)  # 当前 epoch 损失和所有评价指标的平均结果汇总表。
-    
-    # 保存训练完成后的终版模型到args.save_path的目录下
-    os.makedirs(args.save_path, exist_ok=True)
-    save_file = os.path.join(args.save_path, "final_model.pth")
-    torch.save(model, save_file)
-    logging.basicConfig(level=logging.INFO)
-    logging.info(f"模型已保存到: {save_file}")
+        log_str = f"Epoch {epoch_idx + 1} / {args.epochs}:   "
+        for logs_key in ["focal_loss", "iou_score", "fscore"]:
+            if logs_key in logs:
+                writer.add_scalar(logs_key, logs[logs_key], global_step=epoch_idx)
+            else:
+                logger.info(f"Warning: {metric} not found in logs")
+            log_str += f"{logs_key}:{logs[logs_key]:.4f}    "
+        logger.info(log_str)
+
+        if (epoch_idx + 1) < args.epochs:
+            # 保存best.pth
+            if logs["iou_score"] > best_iou:
+                best_iou = logs["iou_score"]
+                torch.save({
+                    'model_state_dict': model.state_dict(),
+                    'optimizer_state_dict': optimizer.state_dict(),
+                    'epoch_idx': epoch_idx,
+                    "best_iou":best_iou
+                }, os.path.join(savedir, "best.pth"))
+        else:
+            # 保存last.pth
+            torch.save({
+                'model_state_dict': model.state_dict(),
+                'optimizer_state_dict': optimizer.state_dict(),
+                'epoch_idx': epoch_idx,
+                "best_iou":best_iou
+            }, os.path.join(savedir, "last.pth"))
+            logger.info(f"模型已保存到: {savedir}")
+
+        utils.logger.log_feature_maps(writer=writer, epoch_id=epoch_idx)
+
 
 if __name__ == "__main__":
     main()

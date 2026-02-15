@@ -18,7 +18,7 @@ class FocalLoss(BaseLoss):
         alpha: Optional[float] = None,
         gamma: Optional[float] = 2.0,
         ignore_index: Optional[int] = None,
-        reduction: Optional[str] = "mean",
+        reduction: Optional[str] = "sum",
         normalized: bool = False,
         reduced_threshold: Optional[float] = None,
         name=None
